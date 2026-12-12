@@ -85,6 +85,10 @@ export function createDocumentPane(root, {
     headingChrome();
     $('note-folder').textContent = current.relativePath?.split(/[\\/]/).slice(0, -1).join(' / ') || 'NOTES';
     $('note-path').textContent = current.name; $('note-path').title = current.path;
+    $('conflict-banner').hidden = current.status !== 'conflict';
+  }
+  function syntaxChrome() {
+    if (!current) return;
     const name = current.format === 'org' ? 'Org' : current.format === 'markdown' ? 'Markdown' : 'Plain text';
     const text = current.extension === 'txt', syntax = $('syntax-select');
     $('syntax-label').hidden = text; $('syntax-label').textContent = name.toUpperCase(); $('syntax-label').title = `.${current.extension} file`;
@@ -93,8 +97,7 @@ export function createDocumentPane(root, {
     if (syntax.value !== mode) syntax.value = mode;
     const option = syntax.querySelector('[value="auto"]'), label = `Automatic · ${name}`;
     if (option.textContent !== label) option.textContent = label;
-    syntax.title = current.syntaxWarning || (mode !== 'auto' ? 'Syntax selected for this note. Choose Automatic to detect its contents.' : 'Automatically detected syntax. Reopen this note to detect changes, or choose a syntax.');
-    $('conflict-banner').hidden = current.status !== 'conflict';
+    syntax.title = current.syntaxWarning || (mode !== 'auto' ? 'Syntax selected for this note. Choose Automatic to detect its contents.' : 'Automatic syntax. Reopen this note to check again, or choose a syntax.');
   }
   async function latest() {
     const id = current?.id; if (!id) return null;
@@ -152,13 +155,16 @@ export function createDocumentPane(root, {
     editor.openDocument(doc); $('content').replaceChildren(); $('outline').replaceChildren(); $('metadata').replaceChildren(); $('preview-error').hidden = true;
     const session = editorSessions.get(doc.id); $('preview-scroller').scrollTop = session?.previewScroll || 0;
     $('preview-search').value = session?.previewFind?.query || ''; $('preview-find').hidden = !session?.previewFindOpen;
-    chrome(); scheduleHeading(0); schedulePreview(0); requestAnimationFrame(() => editor.view.requestMeasure());
+    chrome(); syntaxChrome(); scheduleHeading(0); schedulePreview(0); requestAnimationFrame(() => editor.view.requestMeasure());
   }
   function updateDocument(doc) {
     if (!doc || current?.id !== doc.id) return;
     const changed = current.source !== doc.source || current.format !== doc.format || current.name !== doc.name;
+    const syntaxChanged = current.format !== doc.format || current.extension !== doc.extension
+      || current.syntaxMode !== doc.syntaxMode || current.syntaxWarning !== doc.syntaxWarning;
     current = doc;
     if (editor.source() !== doc.source || changed) editor.openDocument(doc);
+    if (syntaxChanged) syntaxChrome();
     chrome(); if (changed) scheduleHeading();
     if (changed || previewKey !== identity(doc)) schedulePreview();
   }
@@ -201,7 +207,7 @@ export function createDocumentPane(root, {
     find() { if (!current) return; if (viewMode !== 'preview') editor.find(); else { $('preview-find').hidden = false; $('preview-search').focus(); $('preview-search').select(); } },
     toggleHeading: () => editor.toggleHeading(), expandFolds: () => editor.expandFolds(), bookmark: () => editor.selectionBookmark(), restoreSelection: (saved) => editor.restoreSelection(saved),
     source: () => editor.source(), insert(id, text, saved) { if (current?.id !== id) throw new Error('Return to the original note and paste the image again.'); editor.insert(text, saved); },
-    setSyntaxPending(value) { syntaxPending = Boolean(value); chrome(); },
+    setSyntaxPending(value) { syntaxPending = Boolean(value); syntaxChrome(); },
     setFragment(fragment) { pendingFragment = fragment; previewKey = ''; schedulePreview(0); },
     dispose() { remember(); disposed = true; ++generation; ++headingGeneration; clearTimeout(previewTimer); clearTimeout(headingTimer); docRenderer.cancel(); headingRenderer.cancel(); finder.clear(); editor.destroy(); },
   };

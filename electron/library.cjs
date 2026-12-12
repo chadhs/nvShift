@@ -161,7 +161,7 @@ function createLibrary({ userData, onDocument = () => {}, onRemoved = () => {}, 
   const document = (record) => {
     if (!record) return null;
     // During detection or journal I/O, resource authorization can only see the
-    // prior complete revision. Editing retains the format chosen at note open.
+    // prior complete revision.
     if (record.syntaxPending) return record.lastDocument ? { ...record.lastDocument } : null;
     const value = { id: record.id, path: record.path, name: record.name, title: record.title, relativePath: record.relativePath, extension: record.extension, format: record.format, syntaxMode: record.extension === 'txt' ? record.syntaxMode : 'fixed', syntaxDetection: record.syntaxDetection ?? null, syntaxWarning: record.syntaxWarning ?? '', source: record.source, revision: record.revision, clientVersion: record.clientVersion, diskFingerprint: record.diskFingerprint, status: record.status, modified: record.modified, ...(record.error ? { error: record.error } : {}) };
     record.lastDocument = value;
@@ -233,17 +233,20 @@ function createLibrary({ userData, onDocument = () => {}, onRemoved = () => {}, 
     record.syntaxDetection = null;
     record.syntaxWarning = '';
   }
-  // One lazily started worker serves note openings. Detection results are tied to
+  // One lazily started worker serves the library. Detection results are tied to
   // the exact source and revision; neither linked aliases nor later edits may
   // receive a result produced for an earlier snapshot.
-  async function resolveSyntax(record) {
+  async function resolveSyntax(record, { editing = false } = {}) {
+    // Opening a note or choosing a syntax always ends initial detection.
+    record.awaitingSyntax = false;
     if (record.extension !== 'txt') { record.format = syntaxFor(record.extension); record.syntaxPending = false; return; }
     if (record.syntaxMode !== 'auto') { record.format = record.syntaxMode; record.syntaxWarning = ''; record.syntaxPending = false; return; }
     const source = record.source, revision = record.revision, currentGeneration = generation;
     record.syntaxPending = true;
     try {
-      const result = await syntaxDetector.detect(source);
+      const result = await syntaxDetector.detect(source, { editing });
       if (generation !== currentGeneration || record.revision !== revision || record.source !== source || record.syntaxMode !== 'auto') return;
+      record.awaitingSyntax = editing && result.format === 'plain';
       record.syntaxDetection = result.reason;
       record.syntaxWarning = '';
       const format = result.reason === 'ambiguous' ? (record.creationSyntax ?? 'plain') : result.format;
@@ -750,7 +753,9 @@ function createLibrary({ userData, onDocument = () => {}, onRemoved = () => {}, 
     async search(query) { return index ? index.call('search', query) : { results: [], total: 0, query: String(query ?? '') }; },
     async create(title, extension) {
       await controller.flush();
-      const record = await createFile(title, extension); openedDocuments.add(record.id); activeId = record.id; emitDocument(record);
+      const record = await createFile(title, extension);
+      record.awaitingSyntax = record.extension === 'txt' && record.creationSyntax === 'plain';
+      openedDocuments.add(record.id); activeId = record.id; emitDocument(record);
       return document(record);
     },
     async activate(id) {
@@ -799,6 +804,7 @@ function createLibrary({ userData, onDocument = () => {}, onRemoved = () => {}, 
           record.syntaxPending = false;
           record.status = 'error'; record.error = `Recovery could not be written: ${error.message}`; emitDocument(record); throw error;
         }
+        if (record.awaitingSyntax && nextSource) await resolveSyntax(record, { editing: true });
         record.syntaxPending = false;
         await updateIndex(record); scheduleSave(record);
         emitDocument(record); emitLibrary();

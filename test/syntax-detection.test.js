@@ -15,6 +15,14 @@ test('existing prose and shared list/emphasis syntax remain ambiguous plain text
   }
 });
 
+test('a bare # can start an Org directive while typing but is a Markdown heading on open', () => {
+  for (const source of ['#', 'Intro\n#', '#+', '#+TITLE']) {
+    assert.deepEqual(detectSyntax(source, { editing: true }), result('plain', 'ambiguous'), source);
+  }
+  assert.deepEqual(detectSyntax('#'), result('markdown'));
+  assert.deepEqual(detectSyntax('##\n#+TITLE: Org'), result('plain', 'conflicting'));
+});
+
 test('recognizes strong Markdown evidence after introductory text', () => {
   for (const source of ['# 标题', 'intro\n\n  ### A heading', 'Before [a link](other.md) after', '![Image](assets/chart.png)', '![](assets/chart.png)', '[image]: assets/chart.png', '```mermaid\nflowchart LR\nA-->B\n```', '~~~js\n# fake heading\n~~~']) {
     assert.deepEqual(detectSyntax(source), result('markdown'), source);

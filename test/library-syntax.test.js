@@ -207,7 +207,55 @@ test('automatic detection runs only on entry and explicit mode changes, with sea
   assert.equal(f.library.active().name, 'Unopened.txt'); assert.equal(calls.length, 5);
 });
 
-test('new notes keep their creation syntax without detection until they are reopened', async (t) => {
+test('new plain txt notes keep the first clear syntax until reopened', async (t) => {
+  const calls = [];
+  const f = await fixture(t, {}, { syntaxDetector: {
+    async detect(source, options) { calls.push(source); return detectSyntax(source, options); }, close: async () => {},
+  } });
+  await f.library.open(f.root, { defaultExtension: 'txt' });
+  for (const [format, first, other] of [['org', '#+TITLE: Plan', '# Plan'], ['markdown', '# Plan', '#+TITLE: Plan']]) {
+    let note = await f.library.create(format);
+    const edit = async (source) => { note = await f.library.updateBuffer(note.id, source, note.clientVersion + 1, note.revision); };
+    for (const source of ['Intro', '* List item', 'Intro\n#', '#+TITLE: Mixed\n# Mixed']) {
+      await edit(source);
+      assert.equal(note.format, 'plain', source);
+    }
+    await edit(first);
+    assert.equal(note.format, format);
+    assert.equal(note.syntaxMode, 'auto');
+    assert.equal(note.syntaxDetection, format);
+    const count = calls.length;
+    await edit(first + ' continued');
+    await f.library.save(note.id);
+    await edit(first + '\n' + other);
+    await edit('');
+    await edit(other);
+    assert.equal((await f.library.openDocument(note.id)).format, format);
+    assert.equal(calls.length, count);
+    f.library.releaseDocument(note.id);
+    const reopened = await f.library.openDocument(note.id);
+    assert.equal(reopened.format, format === 'org' ? 'markdown' : 'org');
+    assert.equal(calls.length, count + 1);
+  }
+});
+
+test('choosing plain text or reopening an undecided new txt note stops detection while typing', async (t) => {
+  const f = await fixture(t);
+  await f.library.open(f.root);
+  for (const action of ['plain', 'reopen']) {
+    let note = await f.library.create(action, 'txt');
+    if (action === 'plain') note = await f.library.setSyntax(note.id, 'plain');
+    else {
+      f.library.releaseDocument(note.id);
+      note = await f.library.openDocument(note.id);
+    }
+    note = await f.library.updateBuffer(note.id, '# Markdown', 1, note.revision);
+    assert.equal(note.format, 'plain');
+    if (action === 'plain') assert.equal((await f.library.setSyntax(note.id, 'auto')).format, 'markdown');
+  }
+});
+
+test('new notes with an Org creation default keep it without detection until reopened', async (t) => {
   const calls = [];
   const f = await fixture(t, {}, { syntaxDetector: {
     async detect(source) { calls.push(source); return detectSyntax(source); }, close: async () => {},
