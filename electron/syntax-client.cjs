@@ -45,7 +45,7 @@ function createSyntaxDetector({ workerPath = path.join(__dirname, 'syntax-worker
     return target;
   }
   return {
-    detect(source) {
+    detect(source, { editing = false } = {}) {
       if (closed) return Promise.reject(new Error('Syntax detection is closed.'));
       if (typeof source !== 'string') return Promise.reject(new Error('Syntax detection requires text.'));
       return new Promise((resolve, reject) => {
@@ -55,7 +55,7 @@ function createSyntaxDetector({ workerPath = path.join(__dirname, 'syntax-worker
           const requestId = ++nextId;
           const timer = setTimeout(() => fail(target, new Error('Syntax detection exceeded its processing limit.')), timeoutMs);
           pending.set(requestId, { resolve, reject, timer });
-          target.postMessage({ requestId, source });
+          target.postMessage({ requestId, source, editing });
         } catch (error) {
           if (target) fail(target, error);
           reject(error);

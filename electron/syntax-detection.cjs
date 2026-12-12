@@ -6,9 +6,10 @@ const MAX_SYNTAX_BYTES = 16 * 1024 * 1024;
  * Shared list/emphasis syntax is insufficient evidence for either language.
  * This scanner never changes, parses, or truncates the original document.
  * @param {string} source
+ * @param {{editing?: boolean}} [options]
  * @returns {{format: 'plain'|'markdown'|'org', reason: 'ambiguous'|'conflicting'|'markdown'|'org'}}
  */
-function detectSyntax(source) {
+function detectSyntax(source, { editing = false } = {}) {
   if (typeof source !== 'string' || !source.isWellFormed() || source.includes('\0')) throw new Error('Syntax detection requires valid UTF-8 text.');
   if (source.length > MAX_SYNTAX_BYTES || new TextEncoder().encode(source).byteLength > MAX_SYNTAX_BYTES) throw new Error('Syntax detection supports notes no larger than 16 MiB.');
   let markdown = false;
@@ -99,7 +100,8 @@ function detectSyntax(source) {
           at++;
         }
         const visible = pieces.length ? pieces.join('') + line.slice(through) : line;
-        if (/^ {0,3}#{1,6}(?:[ \t]+\S|[ \t]*$)/u.test(visible)) markdown = true;
+        // While typing, a bare # may still become an Org directive such as #+TITLE:.
+        if (/^ {0,3}#{1,6}(?:[ \t]|$)/u.test(visible) && (!editing || visible.trimStart() !== '#')) markdown = true;
         if (/^[ \t]*#\+[a-z][\w-]*:/iu.test(visible) || /^\*{2,}[ \t]+\S/u.test(visible) || hasOrgLink(visible)) org = true;
         if (hasMarkdownLink(visible)) markdown = true;
       }

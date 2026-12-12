@@ -110,6 +110,22 @@ async function expectSyntax(format, mode = 'auto') {
   await expect(window.locator('#syntax-select')).toHaveValue(mode);
   if (mode === 'auto') await expect(window.locator('#syntax-select option[value=auto]')).toHaveText(`Automatic · ${format === 'org' ? 'Org' : format === 'markdown' ? 'Markdown' : 'Plain text'}`);
 }
+// Catch even transient changes during typing, draft acknowledgments and autosave.
+async function watchSyntaxControl() {
+  await window.locator('#syntax-select').evaluate((select) => {
+    window.syntaxChanges = [];
+    window.syntaxObserver = new MutationObserver((changes) => {
+      window.syntaxChanges.push(...changes.map((change) => change.attributeName ?? select.selectedOptions[0]?.textContent));
+    });
+    window.syntaxObserver.observe(select, { attributes: true, childList: true, characterData: true, subtree: true });
+  });
+}
+async function expectSteadySyntax() {
+  expect(await window.evaluate(() => {
+    window.syntaxObserver.disconnect();
+    return window.syntaxChanges;
+  })).toEqual([]);
+}
 const buffer = () => window.evaluate(async () => (await window.nvShift.initial()).document?.source);
 async function replaceSource(text) {
   await source().focus();
@@ -765,15 +781,7 @@ try {
   await openNote('syntax');
   await expectSyntax('plain');
   await expect(window.locator('#content .plain-preview')).toContainText('* TODO Text syntax');
-  // Watch through keystrokes and pending draft writes, not just the settled label.
-  await window.evaluate(() => {
-    const option = document.querySelector('#syntax-select option[value=auto]');
-    window.syntaxLabelChanges = [];
-    window.syntaxLabelObserver = new MutationObserver((changes) => {
-      window.syntaxLabelChanges.push(...changes.map(() => option.textContent));
-    });
-    window.syntaxLabelObserver.observe(option, { childList: true, characterData: true, subtree: true });
-  });
+  await watchSyntaxControl();
   await source().focus();
   await window.keyboard.press(`${modifier}+End`);
   await window.keyboard.type(' # Keep the opened syntax', { delay: 30 });
@@ -781,12 +789,29 @@ try {
   await replaceSource('* TODO Text syntax\nPreserve café 日本語.\n');
   await waitSaved();
   expect(await readFile(path.join(root, 'syntax.txt'))).toEqual(txtBytes);
-  const syntaxLabelChanges = await window.evaluate(() => {
-    window.syntaxLabelObserver.disconnect();
-    return window.syntaxLabelChanges;
-  });
-  expect(syntaxLabelChanges).toEqual([]);
+  await expectSteadySyntax();
   await expectSyntax('plain');
+
+  for (const [format, heading, other] of [['org', '#+TITLE: Plan', '# Example'], ['markdown', '# Plan', '#+TITLE: Example']]) {
+    await search(`First match ${format}`);
+    await window.locator('#create-extension').selectOption('txt');
+    await searchField().press(`${modifier}+Enter`);
+    await expect(window.locator('#note-path')).toHaveText(`First match ${format}.txt`);
+    await replaceSource('#');
+    await expectSyntax('plain');
+    await window.keyboard.type(heading.slice(1));
+    await expectSyntax(format);
+    await expect(source()).toBeFocused();
+    await watchSyntaxControl();
+    await window.keyboard.type(' continued', { delay: 30 });
+    await window.keyboard.press('Enter');
+    await window.keyboard.type(other, { delay: 30 });
+    await expect.poll(buffer).toBe(`${heading} continued\n${other}`);
+    await waitSaved();
+    await expectSteadySyntax();
+    await expectSyntax(format);
+  }
+  await openNote('syntax');
   await setSetting('#txt-syntax', 'org');
   await doneSettings();
   await expectSyntax('plain');
